@@ -1,0 +1,79 @@
+# Publishes the site to GitHub Pages with the coming weeks of Connections and
+# Pips puzzles baked in as static files (scripts/fetch-puzzles.js), so visitors
+# load them from this site instead of through third-party CORS proxies.
+#
+# Committed in the private repo and copied to the public one by deploy.sh, but
+# only runs in the public repo — the one GitHub Pages serves. Requires
+# Settings → Pages → Source: "GitHub Actions" there.
+#
+# GitHub disables scheduled workflows in public repos after 60 days with no
+# repository activity (it did in Dec 2026, and the baked puzzles ran out). The
+# keepalive job below pushes an empty commit before that happens. If it gets
+# disabled anyway, a push does not revive it: re-enable it from the Actions tab.
+name: Deploy
+
+on:
+  push:
+    branches: [master] # deploy.sh force-pushes here
+  schedule:
+    - cron: '17 9 * * *' # daily; weeks of lookahead absorb late or missed runs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'aniruok9/nyt-puzzle-pal'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # A failed scheduled run stops here, so the previous deployment and its
+      # puzzles stay live. A push deploys anyway so code changes still ship;
+      # the page falls back to CORS proxies for any puzzle file it can't find.
+      - name: Fetch puzzles
+        run: node scripts/fetch-puzzles.js
+        continue-on-error: ${{ github.event_name == 'push' }}
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: .
+
+      - id: deployment
+        uses: actions/deploy-pages@v5
+
+  # Resets GitHub's 60-day inactivity clock (see top of file) by pushing an
+  # empty commit once the repo has been quiet for 50 days. A separate job so
+  # only it gets write access, and so it still runs when the puzzle fetch fails.
+  # Pushes made with GITHUB_TOKEN don't trigger workflows, so this doesn't start
+  # a second deploy; deploy.sh's next force-push simply replaces the commit.
+  keepalive:
+    if: github.repository == 'aniruok9/nyt-puzzle-pal' && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Push an empty commit if the repo has gone quiet
+        run: |
+          age_days=$(( ($(date +%s) - $(git log -1 --format=%ct)) / 86400 ))
+          echo "Last commit is $age_days days old"
+          if [ "$age_days" -ge 50 ]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit --allow-empty -m 'chore: keep scheduled deploys enabled'
+            git push
+          fi

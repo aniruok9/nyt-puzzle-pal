@@ -1,0 +1,8 @@
+// Cloudflare Worker config for worker/index.js, the CORS fallback for puzzle
+// data. Cloudflare Workers Builds deploys it from the public repo on each push.
+// "name" must match the Worker's name in the Cloudflare dashboard.
+{
+  "name": "nyt-puzzle-pal",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-06-01"
+}
